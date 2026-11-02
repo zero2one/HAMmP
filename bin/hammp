@@ -9,6 +9,11 @@ QUIT=0
 
 # Global variables.
 declare -a PHP_VERSIONS
+declare -a PHP_PORTS
+PHP_PARALLEL=0
+
+# Inner width of the menu box.
+MENU_WIDTH=55
 
 # print color
 function cred {
@@ -25,6 +30,22 @@ function cyellow {
 }
 function cwhite {
   echo -ne "\033[1;37m$1\033[0m"
+}
+
+##
+# Print a menu line, padded to the menu width.
+#
+# @param string
+#   The (colored) text of the line.
+##
+function menu_line {
+  local text="$1"
+  local plain=$(echo -n "$text" | sed $'s/\033\\[[0-9;]*m//g')
+  local padding=$((MENU_WIDTH - ${#plain}))
+  if [[ "$padding" -lt 0 ]]; then
+    padding=0
+  fi
+  printf "│%s%*s│\n" "$text" "$padding" ""
 }
 
 # Function to get and store the current php version
@@ -97,9 +118,92 @@ function php_detect_installed {
   echo
 }
 
+##
+# Get the PHP-FPM port of a PHP version.
+#
+# @param string
+#   The php version (8.3, 8.4, 8.5).
+##
+function php_fpm_port {
+  local config="$(brew --prefix)/etc/php/$1/php-fpm.d/www.conf"
+  grep -E '^listen[[:space:]]*=' "$config" 2> /dev/null | grep -oE '[0-9]+$' | head -1
+}
+
+##
+# Check if the PHP-FPM service is listening on the given port.
+#
+# @param int
+#   The PHP-FPM port.
+##
+function php_fpm_running {
+  lsof -nP -iTCP:"$1" -sTCP:LISTEN -t > /dev/null 2>&1
+}
+
+##
+# Detect if the PHP versions run in parallel: each PHP-FPM version listens on
+# its own port instead of the default port 9000.
+# See documentation/Optional/Vhost-on-different-php-version.md
+##
+function php_detect_parallel {
+  for key in "${!PHP_VERSIONS[@]}"
+  do
+    local port=$(php_fpm_port "${PHP_VERSIONS[$key]}")
+    PHP_PORTS["$key"]="$port"
+    if [[ -n "$port" && "$port" != "9000" ]]; then
+      PHP_PARALLEL=1
+    fi
+  done
+
+  if [ $PHP_PARALLEL -eq 0 ]; then
+    return
+  fi
+
+  echo "Multiple PHP versions run in parallel:"
+  for key in "${!PHP_VERSIONS[@]}"
+  do
+    echo "  PHP ${PHP_VERSIONS[$key]} : port ${PHP_PORTS[$key]} `php_fpm_status $key`"
+  done
+  echo
+}
+
+##
+# Print the (colored) PHP-FPM status of a PHP version.
+#
+# @param int
+#   The php version number as int (83, 84, 85)
+##
+function php_fpm_status {
+  if php_fpm_running "${PHP_PORTS[$1]}"; then
+    cgreen "running"
+  else
+    cred "stopped"
+  fi
+}
+
+##
+# Start, stop or restart the PHP-FPM service of a PHP version.
+#
+# @param string
+#   The action (start, stop, restart).
+# @param int
+#   The php version number as int (83, 84, 85)
+##
+function php_fpm_service {
+  local action="$1"
+  local key="$2"
+
+  if [[ -z "${PHP_VERSIONS["$key"]}" ]]; then
+    echo "`cred PHP\ ${key:0:1}.${key:1:1}\ is\ not\ installed!`"
+    return
+  fi
+
+  brew services "$action" "php@${PHP_VERSIONS[$key]}"
+}
+
 # get the php version
 php_version
 php_detect_installed
+php_detect_parallel
 
 # Menu function
 function menu {
@@ -111,9 +215,16 @@ function menu {
 	echo "│  Solr       : `cgreen 41` Start     `cred 42` Stop      `cyellow 43` Restart    │"
 	echo "│                                                       │"
   menu_php
+  if [ $PHP_PARALLEL -eq 1 ]; then
+	  echo "│                                                       │"
+    menu_php_fpm
+  fi
 	echo "│                                                       │"
 	echo "│ `cwhite Configuration`                                         │"
 	echo "│  `cblue 91` Apache    `cblue 92` MariaDB   `cblue 93` PHP       `cblue 99` hostfile   │"
+  if [ $PHP_PARALLEL -eq 1 ]; then
+    menu_php_config
+  fi
 	echo "│                                                       │"
 	echo "│   `cblue 0` Quit                                              │"
 	echo "└───────────────────────────────────────────────────────┘"
@@ -162,6 +273,44 @@ function menu_php {
   esac
 }
 
+# PHP-FPM services menu part (parallel PHP versions only).
+function menu_php_fpm {
+  menu_line " `cwhite PHP-FPM\ services`"
+  for key in "${!PHP_VERSIONS[@]}"
+  do
+    local label="PHP ${PHP_VERSIONS[$key]}"
+    if php_fpm_running "${PHP_PORTS[$key]}"; then
+      label=`cgreen "$label"`
+    else
+      label=`cred "$label"`
+    fi
+    menu_line "  $label    : `cgreen ${key}1` Start    `cred ${key}2` Stop     `cyellow ${key}3` Restart"
+  done
+}
+
+# PHP config menu part (parallel PHP versions only).
+function menu_php_config {
+  local line="  "
+  local count=0
+
+  for key in "${!PHP_VERSIONS[@]}"
+  do
+    line="$line`cblue ${key}9` php.ini ${PHP_VERSIONS[$key]}  "
+    count=$((count+1))
+
+    # Newline when 3 items on a row.
+    if [ $count -eq 3 ]; then
+      menu_line "$line"
+      line="  "
+      count=0
+    fi
+  done
+
+  if [ $count -gt 0 ]; then
+    menu_line "$line"
+  fi
+}
+
 # Execute commands
 function menu_execute {
 	case $1 in
@@ -207,6 +356,23 @@ function menu_execute {
     7[0-9]|8[0-9])
 		php_switch $1
 		;;
+
+	# PHP-FPM service & config per PHP version (parallel PHP versions only).
+	[78][0-9][1239])
+	  if [ $PHP_PARALLEL -eq 0 ]; then
+	    echo "Illegal choise"
+	  elif [[ -z "${PHP_VERSIONS[${1:0:2}]}" ]]; then
+	    echo "`cred PHP\ ${1:0:1}.${1:1:1}\ is\ not\ installed!`"
+	  elif [ "${1:2:1}" == "9" ]; then
+	    php_config "${PHP_VERSIONS[${1:0:2}]}"
+	  else
+	    case ${1:2:1} in
+	    1) php_fpm_service start "${1:0:2}" ;;
+	    2) php_fpm_service stop "${1:0:2}" ;;
+	    3) php_fpm_service restart "${1:0:2}" ;;
+	    esac
+	  fi
+	  ;;
 
     # Apache config.
 	91)
