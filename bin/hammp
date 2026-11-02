@@ -2,18 +2,44 @@
 #
 # Script to control the web server and linked config files
 #
+# Usage:
+#   hammp                       Open the interactive menu.
+#   hammp <code>                Run a menu option, e.g. "hammp 13".
+#   hammp <action> <service>    Run an action, e.g. "hammp restart php 8.3".
+#   hammp help                  Show all commands.
+#
 
 
 # Defaults
 QUIT=0
+QUIET=0
+BREW_PREFIX="$(brew --prefix)"
 
 # Global variables.
 declare -a PHP_VERSIONS
 declare -a PHP_PORTS
+declare -a PHP_FPM_UP
 PHP_PARALLEL=0
 
+# Cached output of "brew services list" and the detected service formulas.
+SERVICES=""
+DB_FORMULA=""
+DB_NAME=""
+SOLR_FORMULA=""
+REDIS_FORMULA=""
+MAILPIT_FORMULA=""
+
 # Inner width of the menu box.
-MENU_WIDTH=55
+MENU_WIDTH=64
+
+# Menu model: lines of the box and the selectable items on them.
+declare -a LINE_TEXT LINE_PLAIN LINE_FIRST LINE_LAST
+declare -a ITEM_CODE ITEM_TEXT ITEM_PLAIN ITEM_DESC ITEM_WIDTH ITEM_ROW ITEM_X
+ROW_X=0
+SELECTED=0
+BUFFER=""
+LAST_RESULT=""
+MENU_HELP=""
 
 # print color
 function cred {
@@ -32,37 +58,18 @@ function cwhite {
   echo -ne "\033[1;37m$1\033[0m"
 }
 
-##
-# Print a menu line, padded to the menu width.
-#
-# @param string
-#   The (colored) text of the line.
-##
-function menu_line {
-  local text="$1"
-  local plain=$(echo -n "$text" | sed $'s/\033\\[[0-9;]*m//g')
-  local padding=$((MENU_WIDTH - ${#plain}))
-  if [[ "$padding" -lt 0 ]]; then
-    padding=0
-  fi
-  printf "│%s%*s│\n" "$text" "$padding" ""
-}
-
 # Function to get and store the current php version
 function php_version {
-    PHP=`php -r echo\(PHP_VERSION\)\; | grep -oE -m 1 "^[0-9]+\.[0-9]+\.[0-9]+"`
-    PHP_AFTER=""
-    len=${#PHP}
-    if [[ "$len" -lt 6 ]]
-      then PHP_AFTER=" "
-    fi
+  PHP=`php -r echo\(PHP_VERSION\)\; 2> /dev/null | grep -oE -m 1 "^[0-9]+\.[0-9]+\.[0-9]+"`
+  PHP_MINOR="${PHP%.*}"
+  PHP_KEY="${PHP_MINOR/./}"
 }
 
 ##
 # Function to switch from one to another version.
 #
 # @param int
-#    The version number to switch to as in (53, 54, 55, 56)
+#    The version number to switch to as in (83, 84, 85)
 ##
 function php_switch {
   local choise="$1"
@@ -70,7 +77,7 @@ function php_switch {
 
   if [[ -z "${PHP_VERSIONS["$choise"]}" ]]; then
     echo "`cred PHP\ $newversion\ is\ not\ installed!`"
-    return
+    return 1
   fi
 
   sphp "$newversion"
@@ -82,40 +89,43 @@ function php_switch {
 ##
 # Configure PHP
 #
-# @param int
-#   The php version number as int (53, 54, 55, 56)
+# @param string
+#   The php version (8.3, 8.4, 8.5), defaults to the current CLI version.
 ##
 function php_config {
-  version="$1"
+  local version="$1"
   if [ -z "$version" ]; then
-    version=$(php_version_number)
+    version="$PHP_MINOR"
   fi
 
-  vi $(brew --prefix)/etc/php/$version/php.ini
+  ${EDITOR:-vi} "$BREW_PREFIX/etc/php/$version/php.ini"
 }
 
 ##
-# Get the current php version as number
+# Get the error log file of a PHP version from its php.ini.
+#
+# @param string
+#   The php version (8.3, 8.4, 8.5).
 ##
-function php_version_number {
-  currentversion="`php -r \"echo substr(phpversion(), 0, 3);\"`"
-  echo "$currentversion"
+function php_error_log {
+  grep -E '^[[:space:]]*error_log[[:space:]]*=' "$BREW_PREFIX/etc/php/$1/php.ini" 2> /dev/null \
+    | tail -1 \
+    | sed -E 's/^[^=]*=[[:space:]]*//; s/^"//; s/"[[:space:]]*$//'
 }
 
 ##
 # Detect the installed php versions.
 ##
 function php_detect_installed {
-  echo -n "Detecting installed PHP versions"
+  [ $QUIET -eq 0 ] && echo -n "Detecting installed PHP versions"
   for choise in {70..89}
   do
     local version=${choise:0:1}.${choise:1:1}
-    if [ -d "$(brew --prefix)/etc/php/$version" ]; then
+    if [ -d "$BREW_PREFIX/etc/php/$version" ]; then
       PHP_VERSIONS["$choise"]="$version"
     fi
   done
-  echo " : `cblue ${#PHP_VERSIONS[@]}`"
-  echo
+  [ $QUIET -eq 0 ] && echo " : `cblue ${#PHP_VERSIONS[@]}`" && echo
 }
 
 ##
@@ -125,7 +135,7 @@ function php_detect_installed {
 #   The php version (8.3, 8.4, 8.5).
 ##
 function php_fpm_port {
-  local config="$(brew --prefix)/etc/php/$1/php-fpm.d/www.conf"
+  local config="$BREW_PREFIX/etc/php/$1/php-fpm.d/www.conf"
   grep -E '^listen[[:space:]]*=' "$config" 2> /dev/null | grep -oE '[0-9]+$' | head -1
 }
 
@@ -154,7 +164,7 @@ function php_detect_parallel {
     fi
   done
 
-  if [ $PHP_PARALLEL -eq 0 ]; then
+  if [ $PHP_PARALLEL -eq 0 ] || [ $QUIET -eq 1 ]; then
     return
   fi
 
@@ -194,224 +204,887 @@ function php_fpm_service {
 
   if [[ -z "${PHP_VERSIONS["$key"]}" ]]; then
     echo "`cred PHP\ ${key:0:1}.${key:1:1}\ is\ not\ installed!`"
-    return
+    return 1
   fi
 
   brew services "$action" "php@${PHP_VERSIONS[$key]}"
 }
 
-# get the php version
-php_version
-php_detect_installed
-php_detect_parallel
+##
+# Detect the service formulas (MySQL or MariaDB, Solr, Redis, Mailpit).
+##
+function services_detect {
+  SERVICES="$(brew services list 2> /dev/null)"
+  local formulas="$(echo "$SERVICES" | awk 'NR > 1 { print $1 }')"
 
-# Menu function
-function menu {
-  echo
-	echo "┌───────────────────────────────────────────────────────┐"
-	echo "│ `cwhite Manage\ HAMmP\ Stack`                                    │"
-	echo "│  Apache     : `cgreen 11` Start     `cred 12` Stop      `cyellow 13` Restart    │"
-	echo "│  MariaDB    : `cgreen 21` Start     `cred 22` Stop      `cyellow 23` Restart    │"
-	echo "│  Solr       : `cgreen 41` Start     `cred 42` Stop      `cyellow 43` Restart    │"
-	echo "│                                                       │"
-  menu_php
-  if [ $PHP_PARALLEL -eq 1 ]; then
-	  echo "│                                                       │"
-    menu_php_fpm
-  fi
-	echo "│                                                       │"
-	echo "│ `cwhite Configuration`                                         │"
-	echo "│  `cblue 91` Apache    `cblue 92` MariaDB   `cblue 93` PHP       `cblue 99` hostfile   │"
-  if [ $PHP_PARALLEL -eq 1 ]; then
-    menu_php_config
-  fi
-	echo "│                                                       │"
-	echo "│   `cblue 0` Quit                                              │"
-	echo "└───────────────────────────────────────────────────────┘"
-	echo
+  DB_FORMULA="$(echo "$formulas" | grep -E -m 1 '^(mysql|mariadb)(@.*)?$')"
+  case "$DB_FORMULA" in
+    mysql*) DB_NAME="MySQL" ;;
+    mariadb*) DB_NAME="MariaDB" ;;
+  esac
+  SOLR_FORMULA="$(echo "$formulas" | grep -E -m 1 '^solr(@.*)?$')"
+  REDIS_FORMULA="$(echo "$formulas" | grep -E -m 1 '^redis(@.*)?$')"
+  MAILPIT_FORMULA="$(echo "$formulas" | grep -E -m 1 '^mailpit$')"
 }
 
-# PHP menu part
-function menu_php {
-  local count=0
-
-  echo "│ `cwhite Switch\ PHP\ version` (Current $PHP)$PHP_AFTER                   │"
-  if [ ${#PHP_VERSIONS[@]} -eq 0 ]; then
-    echo "│  `cred No\ PHP\ versions\ found`                                │"
-    return
-  fi
-
+##
+# Refresh the status of all services and the current PHP version.
+##
+function services_refresh {
+  SERVICES="$(brew services list 2> /dev/null)"
+  php_version
   for key in "${!PHP_VERSIONS[@]}"
   do
-    # Line beginning before first item.
-    if [ $count -eq 0 ]; then
-      echo -n "│  "
-    fi
-
-    echo -n "`cblue ${key}` ${PHP_VERSIONS[${key}]}"
-    echo -n "       "
-    count=$((count+1))
-
-    # Newline when 4 items on a row.
-    if [ $count -eq 4 ]; then
-      echo " │"
-      count=0
+    if php_fpm_running "${PHP_PORTS[$key]}"; then
+      PHP_FPM_UP["$key"]=1
+    else
+      PHP_FPM_UP["$key"]=0
     fi
   done
+}
 
-  # Close open line endings
-  case $count in
-  1)
-    echo "                                        │"
+##
+# Get the brew services status of a formula (started, stopped, none, error).
+#
+# @param string
+#   The formula name.
+##
+function service_status {
+  echo "$SERVICES" | awk -v formula="$1" '$1 == formula { print $2 }'
+}
+
+##
+# Print a (colored) status label, padded to 7 characters.
+#
+# @param string
+#   The brew services status (started, stopped, none, error).
+##
+function status_label {
+  case "$1" in
+    started) cgreen "running" ;;
+    none|stopped|"") cred "stopped" ;;
+    error) cred "error  " ;;
+    *) cyellow "$(printf '%-7s' "${1:0:7}")" ;;
+  esac
+}
+
+##
+# Run a brew service action, check first if the formula is installed.
+#
+# @param string
+#   The action (start, stop, restart).
+# @param string
+#   The formula name.
+# @param string
+#   The service name (used in the error message).
+##
+function brew_service {
+  if [ -z "$2" ]; then
+    echo "`cred $3\ is\ not\ installed!`"
+    return 1
+  fi
+
+  brew services "$1" "$2"
+}
+
+##
+# Test the Apache config before (re)starting Apache.
+##
+function apache_check {
+  local output
+  if ! output="$("$BREW_PREFIX/bin/httpd" -t 2>&1)"; then
+    echo "$output"
+    echo "`cred Apache\ config\ test\ failed,\ Apache\ is\ not\ \(re\)started.`"
+    return 1
+  fi
+}
+
+##
+# Follow a log file until Ctrl-C is pressed.
+#
+# @param string
+#   The log file.
+##
+function log_tail {
+  if [ ! -f "$1" ]; then
+    echo "`cred Log\ file\ not\ found:` $1"
+    return 1
+  fi
+
+  echo "`cwhite $1` (press Ctrl-C to stop)"
+  echo
+  trap ':' INT
+  tail -n 50 -f "$1"
+  trap 'exit 130' INT
+  return 0
+}
+
+##
+# Check if a menu option needs the terminal (editor, log viewer).
+#
+# @param string
+#   The menu option code.
+##
+function is_interactive {
+  case "$1" in
+    14|24|[78][0-9]4|9[0-9]|[78][0-9]9) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+##
+# Run a menu option.
+#
+# @param string
+#   The menu option code.
+##
+function hammp_run {
+  case $1 in
+
+  # Apache service.
+  11)
+    apache_check && brew services start httpd
     ;;
-  2)
-    echo "                           │"
+  12)
+    brew services stop httpd
     ;;
-  3)
-    echo "              │"
+  13)
+    apache_check && brew services restart httpd
+    ;;
+  14)
+    log_tail "$BREW_PREFIX/var/log/httpd/error_log"
+    ;;
+
+  # Database (MySQL or MariaDB) service.
+  21)
+    brew_service start "$DB_FORMULA" "MySQL/MariaDB"
+    ;;
+  22)
+    brew_service stop "$DB_FORMULA" "MySQL/MariaDB"
+    ;;
+  23)
+    brew_service restart "$DB_FORMULA" "MySQL/MariaDB"
+    ;;
+  24)
+    log_tail "$(ls -t "$BREW_PREFIX"/var/mysql/*.err 2> /dev/null | head -1)"
+    ;;
+
+  # Solr service.
+  41)
+    brew_service start "$SOLR_FORMULA" "Solr"
+    ;;
+  42)
+    brew_service stop "$SOLR_FORMULA" "Solr"
+    ;;
+  43)
+    brew_service restart "$SOLR_FORMULA" "Solr"
+    ;;
+
+  # Redis service.
+  51)
+    brew_service start "$REDIS_FORMULA" "Redis"
+    ;;
+  52)
+    brew_service stop "$REDIS_FORMULA" "Redis"
+    ;;
+  53)
+    brew_service restart "$REDIS_FORMULA" "Redis"
+    ;;
+
+  # Mailpit service.
+  61)
+    brew_service start "$MAILPIT_FORMULA" "Mailpit"
+    ;;
+  62)
+    brew_service stop "$MAILPIT_FORMULA" "Mailpit"
+    ;;
+  63)
+    brew_service restart "$MAILPIT_FORMULA" "Mailpit"
+    ;;
+  64)
+    open "http://localhost:8025"
+    ;;
+
+  # Switch PHP version.
+  7[0-9]|8[0-9])
+    php_switch $1
+    ;;
+
+  # PHP-FPM service & log per PHP version (parallel PHP versions only, or the
+  # current PHP version).
+  [78][0-9][1234])
+    local key="${1:0:2}"
+    if [[ -z "${PHP_VERSIONS[$key]}" ]]; then
+      echo "`cred PHP\ ${1:0:1}.${1:1:1}\ is\ not\ installed!`"
+      return 1
+    fi
+    if [ $PHP_PARALLEL -eq 0 ] && [ "$key" != "$PHP_KEY" ]; then
+      echo "`cred Only\ available\ for\ the\ current\ PHP\ version\ \($PHP_MINOR\)\ when\ the\ PHP\ versions\ do\ not\ run\ in\ parallel.`"
+      return 1
+    fi
+    case ${1:2:1} in
+    1) php_fpm_service start "$key" ;;
+    2) php_fpm_service stop "$key" ;;
+    3) php_fpm_service restart "$key" ;;
+    4) log_tail "$(php_error_log "${PHP_VERSIONS[$key]}")" ;;
+    esac
+    ;;
+
+  # PHP config per PHP version.
+  [78][0-9]9)
+    if [[ -z "${PHP_VERSIONS[${1:0:2}]}" ]]; then
+      echo "`cred PHP\ ${1:0:1}.${1:1:1}\ is\ not\ installed!`"
+      return 1
+    fi
+    php_config "${PHP_VERSIONS[${1:0:2}]}"
+    ;;
+
+  # Apache config.
+  91)
+    ${EDITOR:-vi} "$BREW_PREFIX/etc/httpd/httpd.conf"
+    ;;
+
+  # MySQL config.
+  92)
+    ${EDITOR:-vi} "$BREW_PREFIX/etc/my.cnf"
+    ;;
+
+  # PHP config.
+  93)
+    php_config
+    ;;
+
+  # Hostfile.
+  99)
+    sudo -e /etc/hosts
+    ;;
+
+  *)
+    echo "`cred Illegal\ choise:` $1"
+    return 1
     ;;
   esac
 }
 
-# PHP-FPM services menu part (parallel PHP versions only).
-function menu_php_fpm {
-  menu_line " `cwhite PHP-FPM\ services`"
-  for key in "${!PHP_VERSIONS[@]}"
-  do
-    local label="PHP ${PHP_VERSIONS[$key]}"
-    if php_fpm_running "${PHP_PORTS[$key]}"; then
-      label=`cgreen "$label"`
-    else
-      label=`cred "$label"`
-    fi
-    menu_line "  $label    : `cgreen ${key}1` Start    `cred ${key}2` Stop     `cyellow ${key}3` Restart"
-  done
+
+###############################################################################
+# Menu
+###############################################################################
+
+##
+# Add a line without menu items.
+#
+# @param string
+#   The (colored) text.
+# @param string
+#   The plain text (used to calculate the padding).
+##
+function menu_add_line {
+  local n=${#LINE_TEXT[@]}
+  LINE_TEXT[$n]="$1"
+  LINE_PLAIN[$n]="$2"
+  LINE_FIRST[$n]=-1
+  LINE_LAST[$n]=-2
 }
 
-# PHP config menu part (parallel PHP versions only).
-function menu_php_config {
-  local line="  "
-  local count=0
+##
+# Add a line with menu items, add the items with menu_add_item.
+#
+# @param string
+#   The (colored) text before the first item.
+# @param string
+#   The plain text before the first item.
+##
+function menu_add_row {
+  menu_add_line "$1" "$2"
+  local n=$((${#LINE_TEXT[@]} - 1))
+  LINE_FIRST[$n]=${#ITEM_CODE[@]}
+  LINE_LAST[$n]=$((${#ITEM_CODE[@]} - 1))
+  ROW_X=${#2}
+}
 
-  for key in "${!PHP_VERSIONS[@]}"
-  do
-    line="$line`cblue ${key}9` php.ini ${PHP_VERSIONS[$key]}  "
-    count=$((count+1))
+##
+# Add a menu item to the last added row.
+#
+# @param string
+#   The code of the menu option.
+# @param string
+#   The label.
+# @param string
+#   The color function for the code (cgreen, cred, cyellow, cblue).
+# @param int
+#   The width of the item.
+# @param string
+#   The description (shown in the result after running the option).
+##
+function menu_add_item {
+  local i=${#ITEM_CODE[@]}
+  local row=$((${#LINE_TEXT[@]} - 1))
+  ITEM_CODE[$i]="$1"
+  ITEM_TEXT[$i]="`$3 $1` $2"
+  ITEM_PLAIN[$i]="$1 $2"
+  ITEM_WIDTH[$i]="$4"
+  ITEM_DESC[$i]="$5"
+  ITEM_ROW[$i]=$row
+  ITEM_X[$i]=$ROW_X
+  ROW_X=$((ROW_X + $4))
+  LINE_LAST[$row]=$i
+}
 
-    # Newline when 3 items on a row.
-    if [ $count -eq 3 ]; then
-      menu_line "$line"
-      line="  "
-      count=0
-    fi
-  done
-
-  if [ $count -gt 0 ]; then
-    menu_line "$line"
+##
+# Add a service row with start, stop, restart (and an optional 4th) items.
+#
+# @param string
+#   The service name.
+# @param string
+#   The status (started, stopped, none, error).
+# @param string
+#   The code prefix (1 for Apache gives 11, 12, 13 & 14).
+# @param string
+#   Optional label of the 4th item (Log, Web).
+##
+function menu_add_service {
+  local name="$(printf '%-9s' "$1")"
+  local status="$(printf '%-7s' "${2:0:7}")"
+  case "$2" in
+    started) status="running" ;;
+    none|stopped|"") status="stopped" ;;
+  esac
+  menu_add_row "  `cwhite "$name"` `status_label "$2"`  " "  $name $status  "
+  menu_add_item "${3}1" "Start" cgreen 11 "Start $1"
+  menu_add_item "${3}2" "Stop" cred 10 "Stop $1"
+  menu_add_item "${3}3" "Restart" cyellow 13 "Restart $1"
+  if [ -n "$4" ]; then
+    menu_add_item "${3}4" "$4" cblue 8 "$4 $1"
   fi
 }
 
-# Execute commands
-function menu_execute {
-	case $1 in
+##
+# Build the menu model.
+##
+function menu_build {
+  LINE_TEXT=(); LINE_PLAIN=(); LINE_FIRST=(); LINE_LAST=()
+  ITEM_CODE=(); ITEM_TEXT=(); ITEM_PLAIN=(); ITEM_DESC=()
+  ITEM_WIDTH=(); ITEM_ROW=(); ITEM_X=()
 
-	# Apache service.
-	11)
-		brew services start httpd
-		;;
-	12)
-		brew services stop httpd
-		;;
-	13)
-		brew services restart httpd
-		;;
+  menu_add_line " `cwhite Manage\ HAMmP\ Stack`" " Manage HAMmP Stack"
+  menu_add_service "Apache" "$(service_status httpd)" 1 "Log"
+  if [ -n "$DB_FORMULA" ]; then
+    menu_add_service "$DB_NAME" "$(service_status "$DB_FORMULA")" 2 "Log"
+  fi
+  if [ -n "$SOLR_FORMULA" ]; then
+    menu_add_service "Solr" "$(service_status "$SOLR_FORMULA")" 4
+  fi
+  if [ -n "$REDIS_FORMULA" ]; then
+    menu_add_service "Redis" "$(service_status "$REDIS_FORMULA")" 5
+  fi
+  if [ -n "$MAILPIT_FORMULA" ]; then
+    menu_add_service "Mailpit" "$(service_status "$MAILPIT_FORMULA")" 6 "Web"
+  fi
 
-	# MariaDB service.
-	21)
-		brew services start mariadb
-		;;
-	22)
-		brew services stop mariadb
-		;;
-	23)
-		brew services restart mariadb
-		;;
+  if [ $PHP_PARALLEL -eq 1 ]; then
+    menu_add_line "" ""
+    menu_add_line " `cwhite PHP-FPM\ services`" " PHP-FPM services"
+    for key in "${!PHP_VERSIONS[@]}"
+    do
+      local status="stopped"
+      if [ "${PHP_FPM_UP[$key]}" == "1" ]; then
+        status="started"
+      fi
+      menu_add_service "PHP ${PHP_VERSIONS[$key]}" "$status" "$key" "Log"
+    done
+  fi
 
-  # Solr service.
-	41)
-		echo "Starting Solr"
-		solr start
-		;;
-	42)
-		echo "Stopping Solr"
-		solr stop
-		;;
-	43)
-		echo "Restarting Solr"
-		solr restart
-		;;
+  menu_add_line "" ""
+  menu_add_line " `cwhite Switch\ PHP\ version` (current $PHP)" " Switch PHP version (current $PHP)"
+  if [ ${#PHP_VERSIONS[@]} -eq 0 ]; then
+    menu_add_line "  `cred No\ PHP\ versions\ found`" "  No PHP versions found"
+  else
+    menu_add_row "  " "  "
+    for key in "${!PHP_VERSIONS[@]}"
+    do
+      menu_add_item "$key" "${PHP_VERSIONS[$key]}" cblue 10 "Switch to PHP ${PHP_VERSIONS[$key]}"
+    done
+  fi
 
+  menu_add_line "" ""
+  menu_add_line " `cwhite Configuration`" " Configuration"
+  menu_add_row "  " "  "
+  menu_add_item 91 "httpd.conf" cblue 16 "Edit httpd.conf"
+  menu_add_item 92 "my.cnf" cblue 12 "Edit my.cnf"
+  menu_add_item 93 "php.ini" cblue 13 "Edit php.ini $PHP_MINOR"
+  menu_add_item 99 "hosts" cblue 10 "Edit hosts file"
+  if [ $PHP_PARALLEL -eq 1 ]; then
+    menu_add_row "  " "  "
+    for key in "${!PHP_VERSIONS[@]}"
+    do
+      menu_add_item "${key}9" "php.ini ${PHP_VERSIONS[$key]}" cblue 18 "Edit php.ini ${PHP_VERSIONS[$key]}"
+    done
+  fi
 
-	# Switch PHP version.
-    7[0-9]|8[0-9])
-		php_switch $1
-		;;
+  menu_add_line "" ""
+  menu_add_row "  " "  "
+  menu_add_item 0 "Quit" cblue 8 "Quit"
 
-	# PHP-FPM service & config per PHP version (parallel PHP versions only).
-	[78][0-9][1239])
-	  if [ $PHP_PARALLEL -eq 0 ]; then
-	    echo "Illegal choise"
-	  elif [[ -z "${PHP_VERSIONS[${1:0:2}]}" ]]; then
-	    echo "`cred PHP\ ${1:0:1}.${1:1:1}\ is\ not\ installed!`"
-	  elif [ "${1:2:1}" == "9" ]; then
-	    php_config "${PHP_VERSIONS[${1:0:2}]}"
-	  else
-	    case ${1:2:1} in
-	    1) php_fpm_service start "${1:0:2}" ;;
-	    2) php_fpm_service stop "${1:0:2}" ;;
-	    3) php_fpm_service restart "${1:0:2}" ;;
-	    esac
-	  fi
-	  ;;
-
-    # Apache config.
-	91)
-		vi /usr/local/etc/httpd/httpd.conf
-		;;
-
-    # MySQL config.
-    92)
-        vi $(brew --prefix)/etc/my.cnf
-    	;;
-
-	# PHP config.
-	93)
-	  php_config
-	  ;;
-
-	# Hostfile.
-	99)
-		sudo vi /etc/hosts
-		;;
-
-    # Quit HAMmP
-	0|Q|q)
-		echo "Bye"
-		QUIT=10
-		;;
-
-	*)
-		echo "Illegal choise"
-		;;
-	esac
+  if [ $SELECTED -ge ${#ITEM_CODE[@]} ]; then
+    SELECTED=0
+  fi
 }
 
-while [  $QUIT -lt 1 ]; do
-	menu
-	read MENU_CHOISE
-	echo
-	menu_execute $MENU_CHOISE
-	echo
-done
+##
+# Print the menu box.
+#
+# @param int
+#   1 to highlight the selected item.
+##
+function menu_render {
+  local highlight="$1"
+  local bar=""
+  local out=""
+  local i n text plain spaces
+
+  for ((n = 0; n < MENU_WIDTH; n++)); do
+    bar="${bar}─"
+  done
+
+  out="┌${bar}┐"$'\n'
+  for ((n = 0; n < ${#LINE_TEXT[@]}; n++)); do
+    text="${LINE_TEXT[$n]}"
+    plain="${LINE_PLAIN[$n]}"
+    for ((i = ${LINE_FIRST[$n]}; i >= 0 && i <= ${LINE_LAST[$n]}; i++)); do
+      printf -v spaces '%*s' $((${ITEM_WIDTH[$i]} - ${#ITEM_PLAIN[$i]})) ""
+      if [ "$highlight" == "1" ] && [ $i -eq $SELECTED ]; then
+        text="$text"$'\033[7m'"${ITEM_PLAIN[$i]}"$'\033[0m'"$spaces"
+      else
+        text="$text${ITEM_TEXT[$i]}$spaces"
+      fi
+      plain="$plain${ITEM_PLAIN[$i]}$spaces"
+    done
+    local padding=$((MENU_WIDTH - ${#plain}))
+    if [ $padding -lt 0 ]; then
+      padding=0
+    fi
+    printf -v spaces '%*s' $padding ""
+    out="${out}│${text}${spaces}│"$'\n'
+  done
+  out="${out}└${bar}┘"$'\n'
+
+  printf '%s' "$out"
+}
+
+##
+# Select the menu item with the given code (if any).
+#
+# @param string
+#   The menu option code.
+##
+function menu_select_code {
+  local i
+  for ((i = 0; i < ${#ITEM_CODE[@]}; i++)); do
+    if [ "${ITEM_CODE[$i]}" == "$1" ]; then
+      SELECTED=$i
+      return
+    fi
+  done
+}
+
+##
+# Move the selection to the next/previous item.
+#
+# @param int
+#   1 for next, -1 for previous.
+##
+function menu_move_step {
+  local count=${#ITEM_CODE[@]}
+  SELECTED=$(((SELECTED + $1 + count) % count))
+}
+
+##
+# Move the selection to the nearest item on the row above/below.
+#
+# @param int
+#   1 for down, -1 for up.
+##
+function menu_move_vertical {
+  local row=${ITEM_ROW[$SELECTED]}
+  local x=${ITEM_X[$SELECTED]}
+  local n=$((row + $1))
+  local i best distance best_distance
+
+  while [ $n -ge 0 ] && [ $n -lt ${#LINE_TEXT[@]} ]; do
+    if [ ${LINE_LAST[$n]} -ge ${LINE_FIRST[$n]} ]; then
+      best=${LINE_FIRST[$n]}
+      best_distance=9999
+      for ((i = ${LINE_FIRST[$n]}; i <= ${LINE_LAST[$n]}; i++)); do
+        distance=$((${ITEM_X[$i]} - x))
+        distance=${distance#-}
+        if [ $distance -lt $best_distance ]; then
+          best=$i
+          best_distance=$distance
+        fi
+      done
+      SELECTED=$best
+      return
+    fi
+    n=$((n + $1))
+  done
+}
+
+##
+# Get the description of a menu option code.
+#
+# @param string
+#   The menu option code.
+##
+function menu_desc {
+  local i
+  for ((i = 0; i < ${#ITEM_CODE[@]}; i++)); do
+    if [ "${ITEM_CODE[$i]}" == "$1" ]; then
+      echo "${ITEM_DESC[$i]}"
+      return
+    fi
+  done
+}
+
+##
+# Draw the interactive menu screen.
+##
+function menu_screen {
+  local screen
+
+  # Build the whole screen first and write it at once over the previous one
+  # (instead of clearing the screen) to prevent flickering.
+  screen="$(menu_render 1)"$'\n'
+  screen="$screen$MENU_HELP"$'\n\n'
+  screen="$screen Choice: `cwhite "$BUFFER"`"$'\n'
+  if [ -n "$LAST_RESULT" ]; then
+    screen="$screen"$'\n'"$(echo "$LAST_RESULT" | tail -n 12)"$'\n'
+  fi
+
+  # Clear the rest of each line and everything below the menu.
+  screen="${screen//$'\n'/$'\033[K\n'}"
+  printf '\033[H%s\033[J' "$screen"
+}
+
+##
+# Run a menu option from the interactive menu.
+#
+# @param string
+#   The menu option code.
+##
+function menu_run {
+  local code="$1"
+  local desc="$(menu_desc "$code")"
+  local result=0
+
+  if [ "$code" == "0" ]; then
+    QUIT=1
+    return
+  fi
+
+  if is_interactive "$code"; then
+    printf '\033[H\033[2J'
+    tput cnorm
+    hammp_run "$code"
+    result=$?
+    if [ $result -ne 0 ]; then
+      echo
+      read -rsn1 -p "Press any key to return to the menu..."
+    fi
+    tput civis
+    LAST_RESULT=""
+  else
+    echo
+    echo " Running `cwhite "$code $desc"`..."
+    LAST_RESULT="$(hammp_run "$code" 2>&1)"
+    result=$?
+  fi
+
+  if [ $result -eq 0 ]; then
+    LAST_RESULT=" `cgreen ✔` $code $desc"$'\n'"$LAST_RESULT"
+  else
+    LAST_RESULT=" `cred ✘` $code $desc"$'\n'"$LAST_RESULT"
+  fi
+
+  services_refresh
+  menu_build
+}
+
+##
+# Interactive menu: navigate with arrows/tab, run with enter or type a code.
+##
+function menu_interactive {
+  local key rest code
+
+  trap 'tput cnorm' EXIT
+  trap 'exit 130' INT
+  tput civis
+
+  MENU_HELP=" `cblue ←↑↓→/Tab` select  `cblue Enter` run  `cblue 0-9` type a code  `cblue r` refresh  `cblue q` quit"
+  printf '\033[H\033[2J'
+
+  while [ $QUIT -eq 0 ]; do
+    menu_screen
+    IFS= read -rsn1 key || break
+
+    case "$key" in
+    $'\033')
+      IFS= read -rsn2 -t 1 rest
+      case "$rest" in
+        '[A'|'OA') menu_move_vertical -1 ;;
+        '[B'|'OB') menu_move_vertical 1 ;;
+        '[C'|'OC') menu_move_step 1 ;;
+        '[D'|'OD'|'[Z') menu_move_step -1 ;;
+      esac
+      BUFFER=""
+      ;;
+    $'\t')
+      menu_move_step 1
+      BUFFER=""
+      ;;
+    [0-9])
+      BUFFER="$BUFFER$key"
+      menu_select_code "$BUFFER"
+      ;;
+    $'\177'|$'\b')
+      BUFFER="${BUFFER%?}"
+      ;;
+    '')
+      code="${BUFFER:-${ITEM_CODE[$SELECTED]}}"
+      BUFFER=""
+      menu_run "$code"
+      ;;
+    q|Q)
+      QUIT=1
+      ;;
+    r|R)
+      services_refresh
+      menu_build
+      LAST_RESULT=" `cgreen ✔` Status refreshed"
+      ;;
+    esac
+  done
+
+  printf '\033[H\033[2J'
+  echo "Bye"
+}
+
+##
+# Numeric menu (used when the input is not a terminal): type a code + enter.
+##
+function menu_numeric {
+  local choise
+
+  while [ $QUIT -eq 0 ]; do
+    echo
+    menu_render 0
+    echo
+    read -r choise || break
+    echo
+
+    case "$choise" in
+    0|q|Q)
+      QUIT=1
+      ;;
+    *)
+      hammp_run "$choise"
+      services_refresh
+      menu_build
+      ;;
+    esac
+    echo
+  done
+
+  echo "Bye"
+}
+
+
+###############################################################################
+# Command line
+###############################################################################
+
+##
+# Print the help.
+##
+function hammp_help {
+  cat <<EOF
+Manage the HAMmP stack.
+
+Usage:
+  hammp                                 Open the interactive menu.
+  hammp <code>                          Run a menu option, e.g. "hammp 13".
+  hammp status                          Show the status of all services.
+  hammp start|stop|restart <service>    Control a service.
+  hammp log <apache|db|php>             Follow the error log.
+  hammp config <apache|db|php|hosts>    Edit a config file.
+  hammp switch <version>                Switch the CLI PHP version, e.g. 8.4.
+  hammp help                            Show this help.
+
+Services: apache, db (mysql/mariadb), solr, redis, mailpit, php [version].
+The php version defaults to the current CLI version, e.g. "hammp restart php 8.3".
+EOF
+}
+
+##
+# Print the status of all services.
+##
+function hammp_status {
+  local key status
+
+  printf '%-10s %s\n' "Apache" "`status_label "$(service_status httpd)"`"
+  if [ -n "$DB_FORMULA" ]; then
+    printf '%-10s %s\n' "$DB_NAME" "`status_label "$(service_status "$DB_FORMULA")"`"
+  fi
+  if [ -n "$SOLR_FORMULA" ]; then
+    printf '%-10s %s\n' "Solr" "`status_label "$(service_status "$SOLR_FORMULA")"`"
+  fi
+  if [ -n "$REDIS_FORMULA" ]; then
+    printf '%-10s %s\n' "Redis" "`status_label "$(service_status "$REDIS_FORMULA")"`"
+  fi
+  if [ -n "$MAILPIT_FORMULA" ]; then
+    printf '%-10s %s\n' "Mailpit" "`status_label "$(service_status "$MAILPIT_FORMULA")"`"
+  fi
+  echo
+  printf '%-10s %s\n' "PHP CLI" "$PHP"
+  for key in "${!PHP_VERSIONS[@]}"
+  do
+    if [ $PHP_PARALLEL -eq 1 ] || [ "$key" == "$PHP_KEY" ]; then
+      status="stopped"
+      if [ "${PHP_FPM_UP[$key]}" == "1" ]; then
+        status="started"
+      fi
+      printf '%-10s %s (port %s)\n' "PHP ${PHP_VERSIONS[$key]}" "`status_label $status`" "${PHP_PORTS[$key]}"
+    fi
+  done
+}
+
+##
+# Convert a PHP version (8.3) to its menu key (83).
+#
+# @param string
+#   The php version, defaults to the current CLI version.
+##
+function version_key {
+  local version="${1:-$PHP_MINOR}"
+  local regex='^[0-9]\.[0-9]$'
+  if ! [[ "$version" =~ $regex ]]; then
+    echo "`cred Invalid\ PHP\ version:` $version (e.g. 8.3)" >&2
+    return 1
+  fi
+  echo "${version/./}"
+}
+
+##
+# Run a command line command.
+##
+function hammp_cli {
+  local action="$1"
+  local service="$2"
+  local digit code key
+  local regex='^[0-9]+$'
+
+  case "$action" in
+  help|-h|--help)
+    hammp_help
+    return 0
+    ;;
+  status)
+    hammp_status
+    return 0
+    ;;
+  switch)
+    key="$(version_key "$service")" || return 1
+    hammp_run "$key"
+    return
+    ;;
+  config)
+    case "$service" in
+      apache) code=91 ;;
+      db|mysql|mariadb) code=92 ;;
+      hosts) code=99 ;;
+      php)
+        if [ -n "$3" ]; then
+          key="$(version_key "$3")" || return 1
+          code="${key}9"
+        else
+          code=93
+        fi
+        ;;
+      *)
+        echo "`cred Unknown\ config:` $service (apache, db, php, hosts)"
+        return 1
+        ;;
+    esac
+    hammp_run "$code"
+    return
+    ;;
+  start|stop|restart|log)
+    case "$action" in
+      start) digit=1 ;;
+      stop) digit=2 ;;
+      restart) digit=3 ;;
+      log) digit=4 ;;
+    esac
+    case "$service" in
+      apache) code="1$digit" ;;
+      db|mysql|mariadb) code="2$digit" ;;
+      solr) code="4$digit" ;;
+      redis) code="5$digit" ;;
+      mailpit) code="6$digit" ;;
+      php)
+        key="$(version_key "$3")" || return 1
+        code="$key$digit"
+        ;;
+      *)
+        echo "`cred Unknown\ service:` $service (apache, db, solr, redis, mailpit, php)"
+        return 1
+        ;;
+    esac
+    if [ "$digit" == "4" ] && ! is_interactive "$code"; then
+      echo "`cred No\ log\ available\ for` $service"
+      return 1
+    fi
+    hammp_run "$code"
+    return
+    ;;
+  esac
+
+  if [[ "$action" =~ $regex ]]; then
+    hammp_run "$action"
+    return
+  fi
+
+  echo "`cred Unknown\ command:` $action"
+  echo
+  hammp_help
+  return 1
+}
+
+
+###############################################################################
+# Main
+###############################################################################
+
+if [ $# -gt 0 ]; then
+  QUIET=1
+fi
+
+php_version
+php_detect_installed
+php_detect_parallel
+services_detect
+services_refresh
+menu_build
+
+if [ $# -gt 0 ]; then
+  hammp_cli "$@"
+  exit $?
+fi
+
+if [ -t 0 ] && [ -t 1 ]; then
+  menu_interactive
+else
+  menu_numeric
+fi
 
 exit

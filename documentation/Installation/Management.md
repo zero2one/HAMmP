@@ -14,9 +14,50 @@ hammp
 ```
 
 The menu contains items to control the services, switch active PHP version, to
-open the service config files and to edit the hosts file.
+follow the error logs, to open the service config files and to edit the hosts 
+file.
 
-![HAMmP menu](./media/management-hammp.png)
+<img src="./media/management-hammp.png" width="537px">
+
+The menu shows the status (running/stopped) of each service. MySQL or MariaDB,
+Solr, Redis & Mailpit are detected automatically and only shown when they are
+installed. When the [PHP versions run in parallel](../Optional/Vhost-on-different-php-version.md)
+the menu also lists the PHP-FPM service, error log & php.ini of each PHP 
+version.
+
+### Navigation
+
+| Key                     | Action                                     |
+|-------------------------|--------------------------------------------|
+| `←` `→` `Tab` `⇧Tab`    | Select the previous/next option            |
+| `↑` `↓`                 | Select the option on the row above/below   |
+| `Enter`                 | Run the selected option                    |
+| `0`-`9` + `Enter`       | Type the code of an option and run it      |
+| `r`                     | Refresh the status of the services         |
+| `q`                     | Quit                                       |
+
+Apache is only (re)started when its configuration test (`httpd -t`) passes.
+Otherwise the error is shown.
+
+The config files are opened with the editor set in `$EDITOR` (defaults to `vi`).
+
+## Command line
+
+The options can also be run without the menu:
+
+```bash
+hammp 13                  # Run menu option 13 (restart Apache).
+hammp status              # Show the status of all services.
+hammp restart apache
+hammp restart php 8.3     # Restart PHP-FPM 8.3.
+hammp log php 8.3         # Follow the PHP 8.3 error log (Ctrl-C to stop).
+hammp config php 8.4      # Edit the php.ini of PHP 8.4.
+hammp switch 8.4          # Switch the command line PHP version.
+hammp help                # Show all commands.
+```
+
+Services: `apache`, `db` (MySQL/MariaDB), `solr`, `redis`, `mailpit` and 
+`php [version]`. The PHP version defaults to the current command line version.
 
 ---
 
