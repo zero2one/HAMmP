@@ -28,6 +28,12 @@
   # Include the shared SSL configuration.
   Include "/Volumes/webdev/www/_apache/include/ssl/ssl-shared-cert.inc"
 
+  # Uncomment to use a PHP version other than the default.
+  # See documentation/Optional/Vhost-on-different-php-version.md
+  #<FilesMatch \.php$>
+  #  SetHandler proxy:fcgi://localhost:9083
+  #</FilesMatch>
+
   # Change the name of the log files corresponding the domain name.
   ErrorLog /Volumes/webdev/www/_apache/log/NAME-OF-THE_PROJECT.test-https-error.log
   LogLevel warn

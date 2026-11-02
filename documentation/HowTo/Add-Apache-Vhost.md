@@ -126,6 +126,12 @@ Restart Apache after adding a new vhost:
 brew services restart httpd
 ```
 
+## Use a different PHP version
+
+The templates contain a commented out `<FilesMatch>` block. Uncomment it and set
+the PHP-FPM port to run the vhost on a PHP version other than the default. See
+[Run vhosts on different PHP versions in parallel](../Optional/Vhost-on-different-php-version.md).
+
 ## Update hosts file
 
 You will not be able to access the new vhost without adding a record to the

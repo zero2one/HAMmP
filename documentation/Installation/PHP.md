@@ -139,6 +139,10 @@ sphp 8.4
 sphp 8.5
 ```
 
+> **Tip** : You can also run all PHP versions in parallel and set the PHP 
+> version per vhost and per project, see
+> [Run vhosts on different PHP versions in parallel](../Optional/Vhost-on-different-php-version.md).
+
 ## Certificate files
 
 If you want to access URI (eg. services) trough PHP that are hosted on self 
