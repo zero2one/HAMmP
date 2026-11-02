@@ -158,13 +158,9 @@ version. Remove the file afterwards.
 
 The `sphp` command still sets the global PHP version used on the command line.
 
-> **Important** : `sphp` stops the PHP-FPM service of the previous PHP version.
-> Start it again so the vhosts using that version keep working:
->
-> ```bash
-> sphp 8.5
-> brew services start php@8.4
-> ```
+`sphp` detects the parallel setup: when the PHP-FPM service of the version you
+switch to does not listen on the default port 9000, it only switches the
+command line version and keeps all PHP-FPM services running.
 
 ### Per project version with a .php-version file
 
