@@ -51,21 +51,60 @@ extension="/opt/homebrew/Cellar/php/8.5.4/pecl/20240924/imagick.so"
 > installation.
 
 When ImageMagick is updated (through homebrew) PHP will start throwing errors
-since its Imagick module is compiled against an older version.
+since its Imagick module is compiled against an older version of the
+ImageMagick libraries:
 
-First edit the php.ini config files and remove the line
-`extension="imagick.so"`.
+```
+Warning: PHP Startup: Unable to load dynamic library 'imagick' (...)
+Library not loaded: /opt/homebrew/opt/imagemagick/lib/libMagickWand-7.Q16HDRI.11.dylib
+```
+
+First disable the extension for all PHP versions. Pie refuses to run while PHP
+prints this startup warning (`The php binary ... does not appear to be a PHP
+binary`).
+
+Pie enables the extension in `conf.d/80-imagick.ini`, not in php.ini. Comment
+out the `extension=imagick` line:
 
 ```shell
-vi $(brew --prefix)/etc/php/8.4/php.ini
-vi $(brew --prefix)/etc/php/8.5/php.ini
+sed -i '' 's/^extension=imagick/;extension=imagick/' $(brew --prefix)/etc/php/8.4/conf.d/80-imagick.ini
+sed -i '' 's/^extension=imagick/;extension=imagick/' $(brew --prefix)/etc/php/8.5/conf.d/80-imagick.ini
 ```
+
+> [!NOTE]
+> Older installations can have the line `extension="imagick.so"` in php.ini
+> instead. Remove it there:
+> `vi $(brew --prefix)/etc/php/8.5/php.ini`
 
 Reinstall ImageMagick for all PHP versions:
 
 ```shell
 sphp 8.4 && pie install imagick/imagick --force
 sphp 8.5 && pie install imagick/imagick --force
+```
+
+Pie adds a new `extension=imagick` line to `80-imagick.ini`. Remove the
+commented out line so only one remains:
+
+```shell
+sed -i '' '/^;extension=imagick/d' $(brew --prefix)/etc/php/8.4/conf.d/80-imagick.ini
+sed -i '' '/^;extension=imagick/d' $(brew --prefix)/etc/php/8.5/conf.d/80-imagick.ini
+```
+
+> [!TIP]
+> Repeat these steps for any other installed PHP version (e.g. 8.3).
+
+Check that the extension loads without warnings:
+
+```shell
+$(brew --prefix)/opt/php@8.4/bin/php -m | grep imagick
+$(brew --prefix)/opt/php@8.5/bin/php -m | grep imagick
+```
+
+Restart Apache so it picks up the rebuilt extension:
+
+```shell
+sudo apachectl -k restart
 ```
 
 ---
