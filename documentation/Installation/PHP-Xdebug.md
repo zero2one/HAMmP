@@ -12,9 +12,23 @@ More info see the [Xdebug website](https://xdebug.org/).
 ## Install Xdebug
 
 ```shell
-sphp 8.4 && pie install xdebug/xdebug
-sphp 8.5 && pie install xdebug/xdebug
+pie install xdebug/xdebug --with-php-config=$(brew --prefix)/opt/php@8.4/bin/php-config
+pie install xdebug/xdebug --with-php-config=$(brew --prefix)/opt/php@8.5/bin/php-config
+pie install xdebug/xdebug --with-php-config=$(brew --prefix)/opt/php@8.6/bin/php-config
 ```
+
+> **Note** : There is no stable Xdebug release for PHP 8.6 yet (Xdebug 3.5
+> supports up to PHP 8.5). Install the 3.6 pre-release instead:
+>
+> ```shell
+> pie install 'xdebug/xdebug:^3.6@alpha' --with-php-config=$(brew --prefix)/opt/php@8.6/bin/php-config
+> ```
+>
+> Once a stable 3.6 is released, reinstall with `pie install xdebug/xdebug --force --with-php-config=...`.
+
+> **Note** : PIE installs for the PHP version it runs on, not for the version
+> set with `sphp`. The `--with-php-config` option sets the target PHP version,
+> see [PIE](PHP-Pie.md#install-an-extension-for-a-specific-php-version).
 
 This will automatically add the extension to php.ini.
 
@@ -38,7 +52,7 @@ xdebug.remote_handler="dbgp"
 EOF
 ```
 
-Instead of [php-version] use one of the: 8.4 or 8.5 depending on your
+Instead of [php-version] use one of the: 8.4, 8.5 or 8.6 depending on your
 installed versions.
 
 > Note : we change the default port 9000 to 10000 since 9000 is already in use
@@ -49,7 +63,7 @@ installed versions.
 Restart the PHP-FPM service so it loads the changed configuration.
 
 ```shell
-sphp 8.5
+sphp 8.6
 ```
 
 ## Test

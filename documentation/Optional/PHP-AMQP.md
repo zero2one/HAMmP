@@ -18,6 +18,7 @@ Install for every PHP version that requires the extension:
 ```bash
 sphp 8.4 && pecl install amqp
 sphp 8.5 && pecl install amqp
+sphp 8.6 && pecl install amqp
 ```
 
 Hit enter to autodetect when it ask for the location of the library:
@@ -31,6 +32,7 @@ Reload PHP after installing:
 ```bash
 sphp 8.4
 sphp 8.5
+sphp 8.6
 ```
 
 It should now be in the php info output: https://localhost/phpinfo.php.

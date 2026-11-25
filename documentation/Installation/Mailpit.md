@@ -52,12 +52,12 @@ sed -e 's/;*sendmail_path =.*/sendmail_path = \/opt\/homebrew\/bin\/mailpit send
 ```
 
 > *Note* : Run the command multiple times and replace [VERSION] by the different
-> installed PHP versions (8.4, 8.5, ...).
+> installed PHP versions (8.4, 8.5, 8.6, ...).
 
 Restart PHP to activate configuration changes
 
 ```bash
-sphp 8.5
+sphp 8.6
 ```
 
 ## Source 

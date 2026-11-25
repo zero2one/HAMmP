@@ -25,6 +25,7 @@ number.
 | 8.3         | 9083         |
 | 8.4         | 9084         |
 | 8.5         | 9085         |
+| 8.6         | 9086         |
 
 > **Note** : Xdebug uses port 9003 on the client (IDE) side, this does not 
 > conflict with the PHP-FPM ports.
@@ -38,6 +39,7 @@ version:
 sed -i '-default' -e 's|^listen = .*|listen = 127.0.0.1:9083|' $(brew --prefix)/etc/php/8.3/php-fpm.d/www.conf
 sed -i '-default' -e 's|^listen = .*|listen = 127.0.0.1:9084|' $(brew --prefix)/etc/php/8.4/php-fpm.d/www.conf
 sed -i '-default' -e 's|^listen = .*|listen = 127.0.0.1:9085|' $(brew --prefix)/etc/php/8.5/php-fpm.d/www.conf
+sed -i '-default' -e 's|^listen = .*|listen = 127.0.0.1:9086|' $(brew --prefix)/etc/php/8.6/php-fpm.d/www.conf
 ```
 
 Check the result:
@@ -47,6 +49,10 @@ grep -H '^listen =' $(brew --prefix)/etc/php/*/php-fpm.d/www.conf
 ```
 
 > **Note** : Check the port again after a `brew upgrade` of a PHP version. 
+> A new PHP version (e.g. when Homebrew moves the default `php` formula to
+> 8.6) gets a new config file with the default port 9000, set its port as
+> well. See
+> [Homebrew changes the default PHP version](../Installation/PHP.md#homebrew-changes-the-default-php-version).
 
 ## Start all PHP-FPM services
 
@@ -56,6 +62,7 @@ Start (or restart) the PHP-FPM service of each PHP version:
 brew services restart php@8.3
 brew services restart php@8.4
 brew services restart php@8.5
+brew services restart php@8.6
 ```
 
 There should now be a PHP-FPM process listening on each port:
@@ -68,6 +75,7 @@ sudo lsof -nP -iTCP -sTCP:LISTEN | grep php-fpm
 php-fpm   2304  ... TCP 127.0.0.1:9083 (LISTEN)
 php-fpm   2305  ... TCP 127.0.0.1:9084 (LISTEN)
 php-fpm   2306  ... TCP 127.0.0.1:9085 (LISTEN)
+php-fpm   2307  ... TCP 127.0.0.1:9086 (LISTEN)
 ...
 ```
 
@@ -99,9 +107,14 @@ version):
   ProxySet timeout=900
 </Proxy>
 
+# PHP 8.6 proxy.
+<Proxy "fcgi://localhost:9086/">
+  ProxySet timeout=900
+</Proxy>
+
 # Default PHP version.
 <FilesMatch \.php$>
-  SetHandler proxy:fcgi://localhost:9085
+  SetHandler proxy:fcgi://localhost:9086
 </FilesMatch>
 ```
 

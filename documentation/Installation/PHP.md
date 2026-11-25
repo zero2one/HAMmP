@@ -3,7 +3,13 @@
 ## Install multiple PHP version
 
 We want an environment where we can switch between the current active PHP 
-versions. These are 8.4.x and 8.5.x
+versions. These are 8.4.x, 8.5.x and 8.6.x
+
+> **Note** : PHP 8.6 is now the default PHP version of Homebrew: the `php`
+> formula installs PHP 8.6 and `php@8.6` is an alias of it. Older versions are
+> installed with their versioned formula (`php@8.5`, `php@8.4`, ...). See
+> [Homebrew changes the default PHP version](#homebrew-changes-the-default-php-version)
+> when you already have PHP installed.
 
 This describes how to setup Apache with multiple PHP versions.
 
@@ -17,18 +23,28 @@ latest PHP) pre-built.
 brew tap shivammathur/php
 ```
 
+Homebrew refuses to load formulae from third party taps that are not trusted.
+Trust the tap once:
+
+```shell
+brew trust shivammathur/php
+```
+
+> **Note** : Without this, installing or upgrading fails with
+> `Error: Refusing to load formula shivammathur/php/php@8.5 from untrusted tap shivammathur/php.`
+
 Now we can install whatever version we need, all the way back to 7.0:
 
 ```bash
 brew install shivammathur/php/php@8.4
 brew install shivammathur/php/php@8.5
+brew install shivammathur/php/php@8.6
 ```
 
 ## Configure PHP
 
-Set timezone and change other PHP settings (sudo is needed here to get the 
-current timezone on OS X) to be more developer-friendly, and add a PHP error 
-log (without this, you may get Internal Server Errors if PHP has errors to 
+Set timezone and change other PHP settings to be more developer-friendly, and
+add a PHP error log (without this, you may get Internal Server Errors if PHP has errors to 
 write and no logs to write to):
 
 We update:
@@ -47,13 +63,19 @@ We need to update the config for each PHP version:
 #### PHP 8.4
 
 ```bash
-sed -i '-default' -e 's|^;\(date\.timezone[[:space:]]*=\).*|\1 \"'$(sudo systemsetup -gettimezone|awk -F"\: " '{print $2}')'\"|; s|^\(memory_limit[[:space:]]*=\).*|\1 512M|; s|^\(post_max_size[[:space:]]*=\).*|\1 200M|; s|^\(upload_max_filesize[[:space:]]*=\).*|\1 100M|; s|^\(default_socket_timeout[[:space:]]*=\).*|\1 600|; s|^\(max_execution_time[[:space:]]*=\).*|\1 30|; s|^\(max_input_time[[:space:]]*=\).*|\1 600|; $a\'$'\n''\'$'\n''; PHP Error log\'$'\n''error_log = /Volumes/webdev/www/_apache/log/php@8.4-error.log'$'\n' $(brew --prefix)/etc/php/8.4/php.ini
+sed -i '-default' -e 's|^;\(date\.timezone[[:space:]]*=\).*|\1 \"'$(readlink /etc/localtime | sed 's|.*/zoneinfo/||')'\"|; s|^\(memory_limit[[:space:]]*=\).*|\1 512M|; s|^\(post_max_size[[:space:]]*=\).*|\1 200M|; s|^\(upload_max_filesize[[:space:]]*=\).*|\1 100M|; s|^\(default_socket_timeout[[:space:]]*=\).*|\1 600|; s|^\(max_execution_time[[:space:]]*=\).*|\1 30|; s|^\(max_input_time[[:space:]]*=\).*|\1 600|; $a\'$'\n''\'$'\n''; PHP Error log\'$'\n''error_log = /Volumes/webdev/www/_apache/log/php@8.4-error.log'$'\n' $(brew --prefix)/etc/php/8.4/php.ini
 ```
 
 #### PHP 8.5
 
 ```bash
-sed -i '-default' -e 's|^;\(date\.timezone[[:space:]]*=\).*|\1 \"'$(sudo systemsetup -gettimezone|awk -F"\: " '{print $2}')'\"|; s|^\(memory_limit[[:space:]]*=\).*|\1 512M|; s|^\(post_max_size[[:space:]]*=\).*|\1 200M|; s|^\(upload_max_filesize[[:space:]]*=\).*|\1 100M|; s|^\(default_socket_timeout[[:space:]]*=\).*|\1 600|; s|^\(max_execution_time[[:space:]]*=\).*|\1 30|; s|^\(max_input_time[[:space:]]*=\).*|\1 600|; $a\'$'\n''\'$'\n''; PHP Error log\'$'\n''error_log = /Volumes/webdev/www/_apache/log/php@8.5-error.log'$'\n' $(brew --prefix)/etc/php/8.5/php.ini
+sed -i '-default' -e 's|^;\(date\.timezone[[:space:]]*=\).*|\1 \"'$(readlink /etc/localtime | sed 's|.*/zoneinfo/||')'\"|; s|^\(memory_limit[[:space:]]*=\).*|\1 512M|; s|^\(post_max_size[[:space:]]*=\).*|\1 200M|; s|^\(upload_max_filesize[[:space:]]*=\).*|\1 100M|; s|^\(default_socket_timeout[[:space:]]*=\).*|\1 600|; s|^\(max_execution_time[[:space:]]*=\).*|\1 30|; s|^\(max_input_time[[:space:]]*=\).*|\1 600|; $a\'$'\n''\'$'\n''; PHP Error log\'$'\n''error_log = /Volumes/webdev/www/_apache/log/php@8.5-error.log'$'\n' $(brew --prefix)/etc/php/8.5/php.ini
+```
+
+#### PHP 8.6
+
+```bash
+sed -i '-default' -e 's|^;\(date\.timezone[[:space:]]*=\).*|\1 \"'$(readlink /etc/localtime | sed 's|.*/zoneinfo/||')'\"|; s|^\(memory_limit[[:space:]]*=\).*|\1 512M|; s|^\(post_max_size[[:space:]]*=\).*|\1 200M|; s|^\(upload_max_filesize[[:space:]]*=\).*|\1 100M|; s|^\(default_socket_timeout[[:space:]]*=\).*|\1 600|; s|^\(max_execution_time[[:space:]]*=\).*|\1 30|; s|^\(max_input_time[[:space:]]*=\).*|\1 600|; $a\'$'\n''\'$'\n''; PHP Error log\'$'\n''error_log = /Volumes/webdev/www/_apache/log/php@8.6-error.log'$'\n' $(brew --prefix)/etc/php/8.6/php.ini
 ```
 
 ### Fix segmentation fault
@@ -74,6 +96,7 @@ Add this to all PHP versions in use:
 ```bash
 vi $(brew --prefix)/etc/php/8.4/php-fpm.d/www.conf
 vi $(brew --prefix)/etc/php/8.5/php-fpm.d/www.conf
+vi $(brew --prefix)/etc/php/8.6/php-fpm.d/www.conf
 ```
 
 ## Switch back to PHP 8.4
@@ -81,7 +104,7 @@ vi $(brew --prefix)/etc/php/8.5/php-fpm.d/www.conf
 Switch pack to PHP 8.4 (or the lowest version you have installed).
 
 ```bash
-brew unlink php@8.5 && brew link --force --overwrite php@8.4
+brew unlink php@8.6 && brew link --force --overwrite php@8.4
 ```
 
 Close all terminal windows and open a new one. This will open a new session with
@@ -137,6 +160,7 @@ Run the command with the PHP version you want to enable:
 ```
 sphp 8.4
 sphp 8.5
+sphp 8.6
 ```
 
 > **Tip** : You can also run all PHP versions in parallel and set the PHP 
@@ -156,6 +180,7 @@ Edit the ini file of the proper PHP version:
 ```bash
 vi $(brew --prefix)/etc/php/8.4/php.ini
 vi $(brew --prefix)/etc/php/8.5/php.ini
+vi $(brew --prefix)/etc/php/8.6/php.ini
 ```
 
 Uncomment and fill in the keychain paths:
@@ -178,6 +203,73 @@ openssl.cafile = "/opt/homebrew/etc/openssl@3/cert.pem"
 ; this value may still be overridden on a per-stream basis via the "capath"
 ; SSL stream context option.
 openssl.capath = "/opt/homebrew/etc/openssl@3/certs"
+```
+
+## Homebrew changes the default PHP version
+
+Homebrew moves the `php` formula to the newest PHP version when it is released
+(e.g. from 8.5 to 8.6). If you installed the previous default version, it was
+installed as the `php` formula (`php@8.5` was an alias of `php`). A
+`brew upgrade` would then replace your PHP 8.5 by PHP 8.6.
+
+Check which version the `php` formula has installed:
+
+```bash
+ls $(brew --prefix)/Cellar/php
+```
+
+If this shows the previous version (8.5.x), install that version with its own
+versioned formula **before** you upgrade:
+
+```bash
+brew install shivammathur/php/php@8.5
+```
+
+Stop the PHP-FPM service of the `php` formula, it will become PHP 8.6:
+
+```bash
+brew services stop php
+```
+
+Upgrade the `php` formula to PHP 8.6:
+
+```bash
+brew upgrade shivammathur/php/php
+```
+
+The PHP 8.5 configuration in `$(brew --prefix)/etc/php/8.5` is kept. PHP 8.6
+gets a new, default configuration in `$(brew --prefix)/etc/php/8.6`. Configure
+PHP 8.6 as described above:
+
+* [Configure PHP](#configure-php) (php.ini settings & error log).
+* [Fix segmentation fault](#fix-segmentation-fault).
+* [Certificate files](#certificate-files).
+* Install the extensions you use for PHP 8.6
+  ([ImageMagick](PHP-ImageMagick.md), [Xdebug](PHP-Xdebug.md),
+  [Redis](../Optional/Redis.md), ...).
+* When you [run the PHP versions in parallel](../Optional/Vhost-on-different-php-version.md),
+  set the PHP-FPM port of PHP 8.6 to 9086 and add the 9086 proxy to Apache.
+
+Check that `php@8.5` now refers to its own installation (`Cellar/php@8.5`) and
+no longer to `Cellar/php`:
+
+```bash
+ls -l $(brew --prefix)/opt/php@8.5
+```
+
+Start the PHP-FPM service(s) again and restart Apache:
+
+```bash
+brew services start php@8.5
+brew services restart httpd
+```
+
+Or, when running the PHP versions in parallel, start both:
+
+```bash
+brew services start php@8.5
+brew services start php@8.6
+brew services restart httpd
 ```
 
 ## Sources

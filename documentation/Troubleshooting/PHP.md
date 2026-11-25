@@ -2,11 +2,12 @@
 
 ## Config file
 
-The PHP config file depends on the version (where [php_version] 7.4, 8.4, 8.5):
+The PHP config file depends on the version (where [php_version] 7.4, 8.4, 8.5, 8.6):
 
 ```bash
 vi $(brew --prefix)/etc/php/8.4/php.ini
 vi $(brew --prefix)/etc/php/8.5/php.ini
+vi $(brew --prefix)/etc/php/8.6/php.ini
 ```
 
 ## Global log file

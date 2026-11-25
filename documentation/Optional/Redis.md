@@ -49,8 +49,9 @@ If it replies “PONG”, then it’s good to go!
 Add the PHP module to use the Redis server:
 
 ```shell
-sphp 8.4 && pie install phpredis/phpredis
-sphp 8.5 && pie install phpredis/phpredis
+pie install phpredis/phpredis --with-php-config=$(brew --prefix)/opt/php@8.4/bin/php-config
+pie install phpredis/phpredis --with-php-config=$(brew --prefix)/opt/php@8.5/bin/php-config
+pie install phpredis/phpredis --with-php-config=$(brew --prefix)/opt/php@8.6/bin/php-config
 ```
 
 ---
