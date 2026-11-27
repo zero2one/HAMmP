@@ -78,9 +78,9 @@ to ensure that Xdebug information is displayed.
 Xdebug slows down PHP (page loads, Composer, Drush, ...). Disable it when you
 are not debugging and enable it again when you need it.
 
-The [hammp menu](Management.md) shows the Xdebug status (on/off) of each PHP
-version. Select the option to toggle it, e.g. `855` for PHP 8.5, or `94` for
-the current command line PHP version.
+In the [hammp menu](Management.md), open the PHP version (e.g. `85`), it shows
+the Xdebug status (on/off). Select `855` to enable/disable it for PHP 8.5, or
+use `94` to toggle it for the current command line PHP version.
 
 Or from the command line:
 

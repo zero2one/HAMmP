@@ -13,22 +13,42 @@ We can open the CLI menu from anywhere in the terminal:
 hammp
 ```
 
-The menu contains items to control the services, switch active PHP version, to
-follow the error logs, to open the service config files and to edit the hosts 
-file.
+The menu contains items to control the services, to follow the error logs, to
+open the service config files and to edit the hosts file. Each installed PHP
+version has its own submenu to control PHP-FPM, enable/disable Xdebug, switch
+the command line PHP version and edit its php.ini.
 
 <img src="./media/management-hammp.png" width="537px">
 
 The menu shows the status (running/stopped) of each service. MySQL or MariaDB,
 Solr, Redis & Mailpit are detected automatically and only shown when they are
-installed. When the [PHP versions run in parallel](../Optional/Vhost-on-different-php-version.md)
-the menu also lists the PHP-FPM service, error log & php.ini of each PHP 
-version.
+installed.
 
-When [Xdebug](PHP-Xdebug.md) is installed, the menu shows if it is enabled
-(on/off) for each PHP version. Select the option (e.g. `855` for PHP 8.5) to
-enable or disable it, `94` toggles it for the current command line PHP version.
-See [Enable / disable Xdebug](PHP-Xdebug.md#enable--disable-xdebug).
+### PHP versions
+
+The main menu lists the installed PHP versions, the command line (CLI) version
+is marked with `*`. The code is green when the PHP-FPM service of that version
+is running and red when it is stopped.
+
+Select a PHP version (e.g. `85`) to open its submenu:
+
+<img src="./media/management-hammp-sub.png" width="539px">
+
+| Code           | Action                                                   |
+|----------------|----------------------------------------------------------|
+| `851`-`853`    | Start, stop or restart PHP-FPM 8.5                       |
+| `854`          | Follow the PHP 8.5 error log                             |
+| `855`          | Enable/disable [Xdebug](PHP-Xdebug.md#enable--disable-xdebug) for PHP 8.5 |
+| `850`          | Use PHP 8.5 as command line version                      |
+| `859`          | Edit the php.ini of PHP 8.5                              |
+| `0` or `Esc`   | Back to the main menu                                    |
+
+The PHP-FPM service controls are only available for all versions when the
+[PHP versions run in parallel](../Optional/Vhost-on-different-php-version.md),
+otherwise only for the command line version.
+
+The codes also work from the main menu (e.g. type `855` + `Enter`). `94`
+toggles Xdebug for the command line PHP version.
 
 ### Navigation
 
@@ -38,6 +58,7 @@ See [Enable / disable Xdebug](PHP-Xdebug.md#enable--disable-xdebug).
 | `↑` `↓`                 | Select the option on the row above/below   |
 | `Enter`                 | Run the selected option                    |
 | `0`-`9` + `Enter`       | Type the code of an option and run it      |
+| `Esc` / `0`             | Back to the main menu (from a PHP page)    |
 | `r`                     | Refresh the status of the services         |
 | `q`                     | Quit                                       |
 

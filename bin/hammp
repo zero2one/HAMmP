@@ -45,6 +45,9 @@ SELECTED=0
 BUFFER=""
 LAST_RESULT=""
 MENU_HELP=""
+MENU_HELP_PAGE=""
+# The open menu page: empty for the main menu, the PHP key (85) for a PHP page.
+MENU_PAGE=""
 
 # print color
 function cred {
@@ -541,6 +544,11 @@ function hammp_run {
     php_config "${PHP_VERSIONS[${1:0:2}]}"
     ;;
 
+  # Use a PHP version as CLI version (from the PHP version page).
+  [78][0-9]0)
+    php_switch "${1:0:2}"
+    ;;
+
   # Toggle Xdebug per PHP version.
   [78][0-9]5)
     if [[ -z "${PHP_VERSIONS[${1:0:2}]}" ]]; then
@@ -658,20 +666,23 @@ function menu_add_item {
 #   The code prefix (1 for Apache gives 11, 12, 13 & 14).
 # @param string
 #   Optional label of the 4th item (Log, Web).
+# @param string
+#   Optional service name used in the descriptions, defaults to the name.
 ##
 function menu_add_service {
   local name="$(printf '%-9s' "$1")"
+  local desc="${5:-$1}"
   local status="$(printf '%-7s' "${2:0:7}")"
   case "$2" in
     started) status="running" ;;
     none|stopped|"") status="stopped" ;;
   esac
   menu_add_row "  `cwhite "$name"` `status_label "$2"`  " "  $name $status  "
-  menu_add_item "${3}1" "Start" cgreen 11 "Start $1"
-  menu_add_item "${3}2" "Stop" cred 10 "Stop $1"
-  menu_add_item "${3}3" "Restart" cyellow 13 "Restart $1"
+  menu_add_item "${3}1" "Start" cgreen 11 "Start $desc"
+  menu_add_item "${3}2" "Stop" cred 10 "Stop $desc"
+  menu_add_item "${3}3" "Restart" cyellow 13 "Restart $desc"
   if [ -n "$4" ]; then
-    menu_add_item "${3}4" "$4" cblue 8 "$4 $1"
+    menu_add_item "${3}4" "$4" cblue 8 "$4 $desc"
   fi
 }
 
@@ -701,12 +712,29 @@ function menu_items_per_row {
 }
 
 ##
-# Build the menu model.
+# Build the menu model: the main menu or the page of a PHP version.
 ##
 function menu_build {
   LINE_TEXT=(); LINE_PLAIN=(); LINE_FIRST=(); LINE_LAST=()
   ITEM_CODE=(); ITEM_TEXT=(); ITEM_PLAIN=(); ITEM_DESC=()
   ITEM_WIDTH=(); ITEM_ROW=(); ITEM_X=()
+
+  if [ -n "$MENU_PAGE" ]; then
+    menu_build_php "$MENU_PAGE"
+  else
+    menu_build_main
+  fi
+
+  if [ $SELECTED -ge ${#ITEM_CODE[@]} ]; then
+    SELECTED=0
+  fi
+}
+
+##
+# Build the main menu.
+##
+function menu_build_main {
+  local key
 
   menu_add_line " `cwhite Manage\ HAMmP\ Stack`" " Manage HAMmP Stack"
   menu_add_service "Apache" "$(service_status httpd)" 1 "Log"
@@ -723,21 +751,8 @@ function menu_build {
     menu_add_service "Mailpit" "$(service_status "$MAILPIT_FORMULA")" 6 "Web"
   fi
 
-  if [ $PHP_PARALLEL -eq 1 ]; then
-    menu_add_line "" ""
-    menu_add_line " `cwhite PHP-FPM\ services`" " PHP-FPM services"
-    for key in "${!PHP_VERSIONS[@]}"
-    do
-      local status="stopped"
-      if [ "${PHP_FPM_UP[$key]}" == "1" ]; then
-        status="started"
-      fi
-      menu_add_service "PHP ${PHP_VERSIONS[$key]}" "$status" "$key" "Log"
-    done
-  fi
-
   menu_add_line "" ""
-  menu_add_line " `cwhite Switch\ PHP\ version` (current $PHP)" " Switch PHP version (current $PHP)"
+  menu_add_line " `cwhite PHP\ versions` (* = CLI $PHP)" " PHP versions (* = CLI $PHP)"
   if [ ${#PHP_VERSIONS[@]} -eq 0 ]; then
     menu_add_line "  `cred No\ PHP\ versions\ found`" "  No PHP versions found"
   else
@@ -748,35 +763,23 @@ function menu_build {
       if [ $((count % per_row)) -eq 0 ]; then
         menu_add_row "  " "  "
       fi
-      menu_add_item "$key" "${PHP_VERSIONS[$key]}" cblue 10 "Switch to PHP ${PHP_VERSIONS[$key]}"
-      count=$((count + 1))
-    done
-  fi
 
-  local xdebug_count=0
-  for key in "${!PHP_VERSIONS[@]}"
-  do
-    if [ "${PHP_XDEBUG[$key]}" == "on" ] || [ "${PHP_XDEBUG[$key]}" == "off" ]; then
-      xdebug_count=$((xdebug_count + 1))
-    fi
-  done
-  if [ $xdebug_count -gt 0 ]; then
-    menu_add_line "" ""
-    menu_add_line " `cwhite Xdebug` (toggle on/off)" " Xdebug (toggle on/off)"
-    local per_row=$(menu_items_per_row $xdebug_count 14 2)
-    local count=0
-    for key in "${!PHP_VERSIONS[@]}"
-    do
-      local color
-      case "${PHP_XDEBUG[$key]}" in
-        on) color=cgreen ;;
-        off) color=cred ;;
-        *) continue ;;
-      esac
-      if [ $((count % per_row)) -eq 0 ]; then
-        menu_add_row "  " "  "
+      # Color by the PHP-FPM status (only the CLI version runs when the PHP
+      # versions do not run in parallel).
+      local color=cblue
+      if [ $PHP_PARALLEL -eq 1 ] || [ "$key" == "$PHP_KEY" ]; then
+        if [ "${PHP_FPM_UP[$key]}" == "1" ]; then
+          color=cgreen
+        else
+          color=cred
+        fi
       fi
-      menu_add_item "${key}5" "${PHP_VERSIONS[$key]} ${PHP_XDEBUG[$key]}" $color 14 "Toggle Xdebug for PHP ${PHP_VERSIONS[$key]}"
+
+      local label="${PHP_VERSIONS[$key]}"
+      if [ "$key" == "$PHP_KEY" ]; then
+        label="$label*"
+      fi
+      menu_add_item "$key" "$label" $color 10 "Open PHP ${PHP_VERSIONS[$key]}"
       count=$((count + 1))
     done
   fi
@@ -786,28 +789,73 @@ function menu_build {
   menu_add_row "  " "  "
   menu_add_item 91 "httpd.conf" cblue 16 "Edit httpd.conf"
   menu_add_item 92 "my.cnf" cblue 12 "Edit my.cnf"
-  menu_add_item 93 "php.ini" cblue 13 "Edit php.ini $PHP_MINOR"
   menu_add_item 99 "hosts" cblue 10 "Edit hosts file"
-  if [ $PHP_PARALLEL -eq 1 ]; then
-    local per_row=$(menu_items_per_row ${#PHP_VERSIONS[@]} 18 2)
-    local count=0
-    for key in "${!PHP_VERSIONS[@]}"
-    do
-      if [ $((count % per_row)) -eq 0 ]; then
-        menu_add_row "  " "  "
-      fi
-      menu_add_item "${key}9" "php.ini ${PHP_VERSIONS[$key]}" cblue 18 "Edit php.ini ${PHP_VERSIONS[$key]}"
-      count=$((count + 1))
-    done
-  fi
 
   menu_add_line "" ""
   menu_add_row "  " "  "
   menu_add_item 0 "Quit" cblue 8 "Quit"
+}
 
-  if [ $SELECTED -ge ${#ITEM_CODE[@]} ]; then
-    SELECTED=0
+##
+# Build the page of a PHP version.
+#
+# @param int
+#   The php version number as int (83, 84, 85)
+##
+function menu_build_php {
+  local key="$1"
+  local version="${PHP_VERSIONS[$key]}"
+
+  if [ "$key" == "$PHP_KEY" ]; then
+    menu_add_line " `cwhite PHP\ $version` (CLI $PHP)" " PHP $version (CLI $PHP)"
+  else
+    menu_add_line " `cwhite PHP\ $version`" " PHP $version"
   fi
+
+  # PHP-FPM.
+  if [ $PHP_PARALLEL -eq 1 ] || [ "$key" == "$PHP_KEY" ]; then
+    local status="stopped"
+    if [ "${PHP_FPM_UP[$key]}" == "1" ]; then
+      status="started"
+    fi
+    menu_add_service "PHP-FPM" "$status" "$key" "" "PHP-FPM $version"
+    menu_add_row "  `cwhite Log\ \ \ \ \ \ `          " "  Log                "
+    menu_add_item "${key}4" "Error log" cblue 15 "Follow the PHP $version error log"
+  else
+    menu_add_line "  `cwhite PHP-FPM\ \ ` not active (only the CLI version runs)" \
+      "  PHP-FPM   not active (only the CLI version runs)"
+  fi
+
+  # Xdebug.
+  case "${PHP_XDEBUG[$key]}" in
+    on)
+      menu_add_row "  `cwhite Xdebug\ \ \ ` `cgreen on`       " "  Xdebug    on       "
+      menu_add_item "${key}5" "Disable" cred 13 "Disable Xdebug for PHP $version"
+      ;;
+    off)
+      menu_add_row "  `cwhite Xdebug\ \ \ ` `cred off`      " "  Xdebug    off      "
+      menu_add_item "${key}5" "Enable" cgreen 13 "Enable Xdebug for PHP $version"
+      ;;
+    *)
+      menu_add_line "  `cwhite Xdebug\ \ \ ` not installed" "  Xdebug    not installed"
+      ;;
+  esac
+
+  # Command line version.
+  if [ "$key" == "$PHP_KEY" ]; then
+    menu_add_line "  `cwhite CLI\ \ \ \ \ \ ` `cgreen current`" "  CLI       current"
+  else
+    menu_add_row "  `cwhite CLI\ \ \ \ \ \ ` -        " "  CLI       -        "
+    menu_add_item "${key}0" "Use as CLI" cblue 16 "Use PHP $version as CLI version"
+  fi
+
+  # Config.
+  menu_add_row "  `cwhite Config\ \ \ `          " "  Config             "
+  menu_add_item "${key}9" "php.ini" cblue 13 "Edit php.ini $version"
+
+  menu_add_line "" ""
+  menu_add_row "  " "  "
+  menu_add_item 0 "Back" cblue 8 "Back"
 }
 
 ##
@@ -934,7 +982,11 @@ function menu_screen {
   # Build the whole screen first and write it at once over the previous one
   # (instead of clearing the screen) to prevent flickering.
   screen="$(menu_render 1)"$'\n'
-  screen="$screen$MENU_HELP"$'\n\n'
+  if [ -n "$MENU_PAGE" ]; then
+    screen="$screen$MENU_HELP_PAGE"$'\n\n'
+  else
+    screen="$screen$MENU_HELP"$'\n\n'
+  fi
   screen="$screen Choice: `cwhite "$BUFFER"`"$'\n'
   if [ -n "$LAST_RESULT" ]; then
     screen="$screen"$'\n'"$(echo "$LAST_RESULT" | tail -n 12)"$'\n'
@@ -943,6 +995,44 @@ function menu_screen {
   # Clear the rest of each line and everything below the menu.
   screen="${screen//$'\n'/$'\033[K\n'}"
   printf '\033[H%s\033[J' "$screen"
+}
+
+##
+# Handle the menu navigation codes: open the page of a PHP version, go back to
+# the main menu or quit.
+#
+# @param string
+#   The menu option code.
+#
+# @return
+#   0 when the code was handled, 1 otherwise.
+##
+function menu_navigate {
+  local code="$1"
+  local regex='^[78][0-9]$'
+
+  if [ "$code" == "0" ]; then
+    if [ -n "$MENU_PAGE" ]; then
+      local page="$MENU_PAGE"
+      MENU_PAGE=""
+      LAST_RESULT=""
+      menu_build
+      menu_select_code "$page"
+    else
+      QUIT=1
+    fi
+    return 0
+  fi
+
+  if [ -z "$MENU_PAGE" ] && [[ "$code" =~ $regex ]] && [[ -n "${PHP_VERSIONS[$code]}" ]]; then
+    MENU_PAGE="$code"
+    SELECTED=0
+    LAST_RESULT=""
+    menu_build
+    return 0
+  fi
+
+  return 1
 }
 
 ##
@@ -956,8 +1046,7 @@ function menu_run {
   local desc="$(menu_desc "$code")"
   local result=0
 
-  if [ "$code" == "0" ]; then
-    QUIT=1
+  if menu_navigate "$code"; then
     return
   fi
 
@@ -999,7 +1088,8 @@ function menu_interactive {
   trap 'exit 130' INT
   tput civis
 
-  MENU_HELP=" `cblue ←↑↓→/Tab` select  `cblue Enter` run  `cblue 0-9` type a code  `cblue r` refresh  `cblue q` quit"
+  MENU_HELP=" `cblue ←↑↓→/Tab` select  `cblue Enter` run  `cblue 0-9` code  `cblue r` refresh  `cblue q` quit"
+  MENU_HELP_PAGE=" `cblue ←↑↓→/Tab` select  `cblue Enter` run  `cblue 0-9` code  `cblue Esc` back  `cblue r` refresh  `cblue q` quit"
   printf '\033[H\033[2J'
 
   while [ $QUIT -eq 0 ]; do
@@ -1008,12 +1098,15 @@ function menu_interactive {
 
     case "$key" in
     $'\033')
+      # Clear first: bash 3.2 keeps the previous value when read times out.
+      rest=""
       IFS= read -rsn2 -t 1 rest
       case "$rest" in
         '[A'|'OA') menu_move_vertical -1 ;;
         '[B'|'OB') menu_move_vertical 1 ;;
         '[C'|'OC') menu_move_step 1 ;;
         '[D'|'OD'|'[Z') menu_move_step -1 ;;
+        '') [ -n "$MENU_PAGE" ] && menu_navigate 0 ;;
       esac
       BUFFER=""
       ;;
@@ -1062,10 +1155,13 @@ function menu_numeric {
     echo
 
     case "$choise" in
-    0|q|Q)
+    q|Q)
       QUIT=1
       ;;
     *)
+      if menu_navigate "$choise"; then
+        continue
+      fi
       hammp_run "$choise"
       services_refresh
       menu_build
