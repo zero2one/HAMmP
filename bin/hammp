@@ -1092,6 +1092,20 @@ function menu_run {
 }
 
 ##
+# Read the (max 2) characters after an Esc key press: an arrow key sends them
+# immediately, a single Esc key press sends nothing.
+#
+# The bash 3.2 read command only supports whole seconds as timeout, the
+# terminal itself waits max 0.1 second (time 1) for the characters.
+##
+function read_escape_sequence {
+  local saved="$(stty -g)"
+  stty -icanon -echo min 0 time 1
+  dd bs=1 count=2 2> /dev/null
+  stty "$saved"
+}
+
+##
 # Interactive menu: navigate with arrows/tab, run with enter or type a code.
 ##
 function menu_interactive {
@@ -1111,9 +1125,7 @@ function menu_interactive {
 
     case "$key" in
     $'\033')
-      # Clear first: bash 3.2 keeps the previous value when read times out.
-      rest=""
-      IFS= read -rsn2 -t 1 rest
+      rest="$(read_escape_sequence)"
       case "$rest" in
         '[A'|'OA') menu_move_vertical -1 ;;
         '[B'|'OB') menu_move_vertical 1 ;;
