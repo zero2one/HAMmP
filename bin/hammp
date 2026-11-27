@@ -95,6 +95,18 @@ function php_switch {
 }
 
 ##
+# Get the full version (8.5.13) of an installed PHP version.
+#
+# @param string
+#   The php version (8.3, 8.4, 8.5), returned when the binary is not found.
+##
+function php_full_version {
+  local full
+  full="$("$BREW_PREFIX/opt/php@$1/bin/php" -r 'echo PHP_VERSION;' 2> /dev/null)"
+  echo "${full:-$1}"
+}
+
+##
 # Configure PHP
 #
 # @param string
@@ -805,11 +817,12 @@ function menu_build_main {
 function menu_build_php {
   local key="$1"
   local version="${PHP_VERSIONS[$key]}"
+  local full="$(php_full_version "$version")"
 
   if [ "$key" == "$PHP_KEY" ]; then
-    menu_add_line " `cwhite PHP\ $version` (CLI $PHP)" " PHP $version (CLI $PHP)"
+    menu_add_line " `cwhite PHP\ $full` (CLI version)" " PHP $full (CLI version)"
   else
-    menu_add_line " `cwhite PHP\ $version`" " PHP $version"
+    menu_add_line " `cwhite PHP\ $full`" " PHP $full"
   fi
 
   # PHP-FPM.
