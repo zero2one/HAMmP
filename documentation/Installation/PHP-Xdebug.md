@@ -73,6 +73,29 @@ to ensure that Xdebug information is displayed.
 
 ![PHP Info](./media/Xdebug-1-phpinfo.png)
 
+## Enable / disable Xdebug
+
+Xdebug slows down PHP (page loads, Composer, Drush, ...). Disable it when you
+are not debugging and enable it again when you need it.
+
+The [hammp menu](Management.md) shows the Xdebug status (on/off) of each PHP
+version. Select the option to toggle it, e.g. `855` for PHP 8.5, or `94` for
+the current command line PHP version.
+
+Or from the command line:
+
+```shell
+hammp xdebug              # Show the Xdebug status of each PHP version.
+hammp xdebug off          # Disable Xdebug for the current PHP version.
+hammp xdebug on 8.5       # Enable Xdebug for PHP 8.5.
+hammp xdebug toggle 8.5   # Switch Xdebug on/off for PHP 8.5.
+```
+
+This (un)comments the `zend_extension=xdebug` line (in
+`conf.d/90-xdebug.ini`), the Xdebug configuration is kept. The PHP-FPM service
+of that version is restarted automatically, the command line uses the change
+immediately.
+
 ## Configure PhpStorm
 
 PhpStorm is by default configured to listen on port 9000. That port is already 

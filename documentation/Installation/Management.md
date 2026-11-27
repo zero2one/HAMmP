@@ -25,6 +25,11 @@ installed. When the [PHP versions run in parallel](../Optional/Vhost-on-differen
 the menu also lists the PHP-FPM service, error log & php.ini of each PHP 
 version.
 
+When [Xdebug](PHP-Xdebug.md) is installed, the menu shows if it is enabled
+(on/off) for each PHP version. Select the option (e.g. `855` for PHP 8.5) to
+enable or disable it, `94` toggles it for the current command line PHP version.
+See [Enable / disable Xdebug](PHP-Xdebug.md#enable--disable-xdebug).
+
 ### Navigation
 
 | Key                     | Action                                     |
@@ -53,6 +58,8 @@ hammp restart php 8.3     # Restart PHP-FPM 8.3.
 hammp log php 8.3         # Follow the PHP 8.3 error log (Ctrl-C to stop).
 hammp config php 8.4      # Edit the php.ini of PHP 8.4.
 hammp switch 8.4          # Switch the command line PHP version.
+hammp xdebug              # Show if Xdebug is enabled for each PHP version.
+hammp xdebug off 8.5      # Disable Xdebug for PHP 8.5 (on, off or toggle).
 hammp help                # Show all commands.
 ```
 
